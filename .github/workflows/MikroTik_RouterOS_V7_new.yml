@@ -626,59 +626,81 @@ jobs:
           
           cat << 'EOF' > update_json.py
           import json, subprocess, re, sys, os
+
           version_to_add = sys.argv[1]
           channel_to_add = sys.argv[2]
+
           db = {"stable": [], "long-term": [], "testing": [], "development": []}
           try:
-              with open('./old_versions.json', 'r') as f: data = json.load(f)
+              with open('./old_versions.json', 'r') as f:
+                  data = json.load(f)
               if isinstance(data, dict):
-                  for k in db.keys(): db[k] = data.get(k, [])
-          except Exception: pass
+                  for k in db.keys():
+                      db[k] = data.get(k, [])
+          except Exception:
+              pass
+
+          # 1. 优先把当前发布的版本从所有旧频道移除，放入本次指定的频道
+          for k in db.keys():
+              if version_to_add in db[k]:
+                  db[k].remove(version_to_add)
+          db[channel_to_add].append(version_to_add)
+
+          # 2. 仅把 VPS 上“尚未在任何频道记录过”的孤立目录归入默认频道
           remote_dirs = os.environ.get("REMOTE_DIRS", "").split()
           for v in remote_dirs:
               v = v.strip()
-              if not v: continue
+              if not v:
+                  continue
               if not any(v in db[c] for c in db.keys()):
-                  if "rc" in v: db["testing"].append(v)
-                  elif "beta" in v: db["development"].append(v)
-                  elif v in ["7.20.8", "7.21.4"]: db["long-term"].append(v)
-                  else: db["stable"].append(v)
-          for k in db.keys():
-              if version_to_add in db[k]: db[k].remove(version_to_add)
-          db[channel_to_add].append(version_to_add)
+                  if "rc" in v:
+                      db["testing"].append(v)
+                  elif "beta" in v or "alpha" in v:
+                      db["development"].append(v)
+                  else:
+                      db["stable"].append(v)
+
           def sort_versions(v_list):
-              if not v_list: return []
+              if not v_list:
+                  return []
               v_list = list(set(v_list))
               norm_map = {re.sub(r'(beta|rc|alpha)', r'~\1', v): v for v in v_list}
               p = subprocess.run(['sort', '-V', '-r'], input='\n'.join(norm_map.keys()), text=True, capture_output=True)
               return [norm_map[n] for n in p.stdout.strip().split('\n') if n in norm_map]
-          for k in db.keys(): db[k] = sort_versions(db[k])
+
+          for k in db.keys():
+              db[k] = sort_versions(db[k])
+
           db["development"] = db["development"][:1]
           db["testing"] = db["testing"][:1]
+          db["long-term"] = db["long-term"][:2]
+
           if db["stable"]:
               majors = set()
               for v in db["stable"]:
                   m = re.match(r'^(\d+\.\d+)', v)
-                  if m: majors.add(m.group(1))
+                  if m:
+                      majors.add(m.group(1))
               sorted_majors = sort_versions(list(majors))
               allowed_majors = sorted_majors[:2]
-              db["stable"] = [v for v in db["stable"] if re.match(r'^(\d+\.\d+)', v) and re.match(r'^(\d+\.\d+)', v).group(1) in allowed_majors]
-          with open('./versions.json', 'w') as f: json.dump(db, f, indent=2)
+              db["stable"] = [
+                  v for v in db["stable"]
+                  if re.match(r'^(\d+\.\d+)', v) and re.match(r'^(\d+\.\d+)', v).group(1) in allowed_majors
+              ]
+
+          with open('./versions.json', 'w') as f:
+              json.dump(db, f, indent=2)
+
           keep_set = set(db["stable"] + db["long-term"] + db["testing"] + db["development"])
           keep_set.add(version_to_add)
           to_delete = [v for v in remote_dirs if v.strip() and v.strip() not in keep_set]
-          with open('./delete_list.txt', 'w') as f: f.write('\n'.join(to_delete))
+          with open('./delete_list.txt', 'w') as f:
+              f.write('\n'.join(to_delete))
           EOF
-          if [ "${CHANNEL}" == "long-term" ]; then
-              sed -i "s/\"7.20.8\", \"7.21.4\"/\"7.20.8\", \"7.21.4\", \"${VERSION}\"/" update_json.py
-          fi
           python3 update_json.py "${VERSION}" "${CHANNEL}"
           
           rsync -avz --progress -e "ssh -p $SSH_PORT" ./vps_upload/${VERSION} $SSH_USER@$SSH_HOST:$WEB_DIR/
           rsync -avz --progress -e "ssh -p $SSH_PORT" ./vps_upload/extra $SSH_USER@$SSH_HOST:$WEB_DIR/
-          if [ -f "./vps_upload/NEWESTa7.${CHANNEL}" ]; then
-              rsync -avz --progress -e "ssh -p $SSH_PORT" ./vps_upload/NEWESTa7.${CHANNEL} $SSH_USER@$SSH_HOST:$WEB_DIR/
-          fi
           rsync -avz --progress -e "ssh -p $SSH_PORT" ./versions.json ./index.html $SSH_USER@$SSH_HOST:$WEB_DIR/
 
       - name: 📦 发布到 GitHub Release
