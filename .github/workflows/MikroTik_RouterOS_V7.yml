@@ -152,7 +152,7 @@ jobs:
           <?xml version="1.0" encoding="UTF-8"?>
           <Envelope vmw:buildId="build-18663434" xmlns="http://schemas.dmtf.org/ovf/envelope/1" xmlns:cim="http://schemas.dmtf.org/wbem/wscim/1/common" xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1" xmlns:rasd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_ResourceAllocationSettingData" xmlns:vmw="http://www.vmware.com/schema/ovf" xmlns:vssd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_VirtualSystemSettingData">
             <References><File ovf:href="{VMDK_FILE}" ovf:id="file1" ovf:size="{FILE_SIZE}"/></References>
-            <DiskSection><Info>Virtual disk information</Info><Disk ovf:capacity="128" ovf:capacityAllocationUnits="byte * 2^20" ovf:diskId="vmdisk1" ovf:fileRef="file1" ovf:format="http://www.vmware.com/interfaces/specifications/vmdk.html#streamOptimized"/></DiskSection>
+            <DiskSection><Info>Virtual disk information</Info><Disk ovf:capacity="1024" ovf:capacityAllocationUnits="byte * 2^20" ovf:diskId="vmdisk1" ovf:fileRef="file1" ovf:format="http://www.vmware.com/interfaces/specifications/vmdk.html#streamOptimized"/></DiskSection>
             <NetworkSection><Info>The list of logical networks</Info><Network ovf:name="VM Network"><Description>The VM Network network</Description></Network></NetworkSection>
             <VirtualSystem ovf:id="vm">
               <Info>A virtual machine</Info><Name>MikroTik_RouterOS_CHR</Name>
@@ -245,7 +245,7 @@ jobs:
           rm -f ./chr_build/kernel
           
           # 2. 从零创建 128M 镜像与混合分区表 (完美兼容)
-          truncate --size 128M chr-${VERSION}-arm64.img
+          truncate --size 1G chr-${VERSION}-arm64.img
           sgdisk --zap-all --set-alignment=1 \
               --new=1:34:+32M --typecode=1:8300 --change-name=1:"RouterOS Boot" \
               --new=2:0:0 --typecode=2:8300 --change-name=2:"RouterOS" \
@@ -364,7 +364,7 @@ jobs:
           # 🔥 构建 1：x86 UEFI 现代引导镜像 (vFAT + EF00)
           # ========================================================
           echo ">>> 正在构建 x86 UEFI 镜像..."
-          truncate --size 128M chr-${VERSION}-x86-uefi.img
+          truncate --size 1G chr-${VERSION}-x86-uefi.img
           
           # 🌟 修复 Bug: 注入混合 MBR (Hybrid MBR) 防止 ERROR: could not find disk!
           sgdisk --zap-all --set-alignment=1 \
@@ -421,7 +421,7 @@ jobs:
           # 🔥 构建 2：x86 Legacy BIOS 传统引导镜像 (ext2 + MBR)
           # ========================================================
           echo ">>> 正在构建 x86 Legacy BIOS 镜像..."
-          truncate --size 128M chr-${VERSION}-x86-legacy-bios.img
+          truncate --size 1G chr-${VERSION}-x86-legacy-bios.img
           sgdisk --zap-all --set-alignment=1 \
               --new=1:34:+32M --typecode=1:8300 --change-name=1:"RouterOS Boot" --attributes=1:set:2 \
               --new=2:0:-4096 --typecode=2:8300 --change-name=2:"RouterOS" \
