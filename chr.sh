@@ -6,8 +6,7 @@ MIRROR_HOST="https://routeros.ydhang.cn"
 
 _ask() {
 	local _redo=0
-
-	read resp
+	read -r resp
 	case "$resp" in
 	!)	echo "Type 'exit' to return to setup."
 		sh
@@ -19,26 +18,30 @@ _ask() {
 	esac
 	return $_redo
 }
+
 ask() {
 	local _question="$1" _default="$2"
 	while :; do
 		printf %s "$_question "
 		[ -z "$_default" ] || printf "[%s] " "$_default"
-		_ask && : ${resp:=$_default} && break
+		_ask && : "${resp:=$_default}" && break
 	done
 }
+
 ask_until() {
 	resp=
-	while [ -z "$resp" ] ; do
+	while [ -z "$resp" ]; do
 		ask "$1" "$2"
 	done
 }
+
 yesno() {
 	case $1 in
 	[Yy]) return 0;;
 	esac
 	return 1
 }
+
 ask_yesno() {
 	while true; do
 		ask "$1" "$2"
@@ -66,7 +69,6 @@ select_language() {
                 MSG_SELECT_VERSION="Select the RouterOS v7 version you want to install:"
                 MSG_STABLE="Stable (v7)"
                 MSG_LTS="Long-Term (v7)"
-                MSG_TEST="Testing (v7)"
                 MSG_PLEASE_CHOOSE="Please choose an option:"
                 MSG_UNSUPPORTED_ARCH="Error: Unsupported architecture: "
                 MSG_INVALID_OPTION="Error: Invalid option!"
@@ -95,7 +97,6 @@ select_language() {
                 MSG_SELECT_VERSION="请选择您要安装的 RouterOS v7 版本:"
                 MSG_STABLE="稳定版 (Stable)"
                 MSG_LTS="长期支持版 (Long-Term)"
-                MSG_TEST="测试版 (Testing)"
                 MSG_PLEASE_CHOOSE="请选择一个选项:"
                 MSG_UNSUPPORTED_ARCH="错误: 不支持的架构: "
                 MSG_INVALID_OPTION="错误: 无效选项"
@@ -131,20 +132,21 @@ show_system_info() {
 }
 
 confirm_storage() {
-    STORAGE=$(lsblk | grep disk | head -1 | awk '{print $1}')
+    STORAGE=$(lsblk -dn -o NAME,TYPE | awk '$2=="disk"{print $1; exit}')
     ask_until "$MSG_STORAGE_DEVICE" "$STORAGE"
     STORAGE=$resp
 }
 
 confirm_address() {
-    ETH=$(ip route show default | grep '^default' | sed -n 's/.* dev \([^\ ]*\) .*/\1/p')
-    MAC=$(cat /sys/class/net/$ETH/address  | tr 'a-z' 'A-Z')
-    ADDRESS=$(ip addr show $ETH | grep global | cut -d' ' -f 6 | head -n 1)
-    GATEWAY=$(ip route list | grep default | cut -d' ' -f 3)
+    ETH=$(ip -4 route show default | awk '/^default/ {for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')
+    MAC=$(cat "/sys/class/net/$ETH/address" | tr 'a-z' 'A-Z')
+    ADDRESS=$(ip -4 addr show "$ETH" | awk '/inet / {print $2; exit}')
+    GATEWAY=$(ip -4 route show default | awk '/^default/ {print $3; exit}')
     if [ -f "/etc/resolv.conf" ]; then
-        DNS=$(grep '^nameserver' /etc/resolv.conf | awk '{print $2}' | head -n 1)
+        DNS=$(awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf)
     fi
     [ -z "$DNS" ] && DNS="8.8.8.8"
+
     ask_until "$MSG_ADDRESS" "$ADDRESS"
     ADDRESS=$resp
     ask_until "$MSG_GATEWAY" "$GATEWAY"
@@ -158,9 +160,9 @@ http_get() {
     local dest_file=$2
     if command -v curl >/dev/null 2>&1; then
         if [ -z "$dest_file" ]; then
-            curl -Ls "$url"
+            curl --http1.1 -sLf "$url"
         else
-            curl -L -# -o "$dest_file" "$url" || { echo "$MSG_DOWNLOAD_FAILED"; exit 1; }
+            curl --http1.1 --retry 3 --retry-delay 2 -fL -# -o "$dest_file" "$url" || { echo "$MSG_DOWNLOAD_FAILED"; exit 1; }
         fi
     elif command -v wget >/dev/null 2>&1; then
         if [ -z "$dest_file" ]; then
@@ -174,21 +176,8 @@ http_get() {
     fi
 }
 
-extract_zip() {
-    local zip_file=$1
-    local dest_file=$2
-    if command -v unzip >/dev/null 2>&1; then
-        unzip -p "$zip_file" > "$dest_file" || { echo "$MSG_EXTRACT_ERROR"; exit 1; }
-    elif command -v gunzip >/dev/null 2>&1; then
-        gunzip -c "$zip_file" > "$dest_file" || { echo "$MSG_EXTRACT_ERROR"; exit 1; }
-    else
-        echo "$MSG_EXTRACT_ERROR"
-        exit 1
-    fi
-}
-
 select_version() {
-    if [[ -n "$VERSION" ]]; then
+    if [ -n "$VERSION" ]; then
         echo "$MSG_SELECTED_VERSION $VERSION"
         return
     fi
@@ -197,14 +186,14 @@ select_version() {
         echo "$MSG_SELECT_VERSION"
         echo "1. $MSG_STABLE"
         echo "2. $MSG_LTS"
-        read -p "$MSG_PLEASE_CHOOSE [1-2]: " version_choice
+        read -r -p "$MSG_PLEASE_CHOOSE [1-2]: " version_choice
         
         case $version_choice in
             1) 
-                VERSION=$(http_get "${MIRROR_HOST}/NEWESTa7.stable" | cut -d' ' -f1)
+                VERSION=$(http_get "${MIRROR_HOST}/NEWESTa7.stable" | awk '{print $1}')
                 ;;
             2) 
-                VERSION=$(http_get "${MIRROR_HOST}/NEWESTa7.long-term" | cut -d' ' -f1)
+                VERSION=$(http_get "${MIRROR_HOST}/NEWESTa7.long-term" | awk '{print $1}')
                 ;;
             *)
                 echo "$MSG_INVALID_OPTION"
@@ -222,7 +211,7 @@ select_version() {
     done
 }
 
-download_image(){
+download_image() {
     case $ARCH in
         x86_64|i386|i486|i586|i686)
             if [ "$BOOT_MODE" == "BIOS" ]; then
@@ -244,22 +233,41 @@ download_image(){
 
     echo "$MSG_FILE_DOWNLOAD $IMG_URL"
     http_get "$IMG_URL" "/tmp/chr.img.zip"
-    cd /tmp
-    extract_zip "chr.img.zip" chr.img
 }
 
-create_autorun() {
+write_and_configure() {
+    confirm_address
+    RANDOM_ADMIN_PASS=$(head -c 512 /dev/urandom | tr -dc 'A-HJ-KMNP-Za-hj-kmnp-z2-9' | head -c 16)
+    ask_until "$MSG_ADMIN_PASSWORD" "$RANDOM_ADMIN_PASS"
+    RANDOM_ADMIN_PASS=$resp
+
+    confirm_storage
+    printf "$MSG_WARNING\n" "$STORAGE"
+    if ! ask_yesno "$MSG_CONFIRM_CONTINUE"; then
+        echo "$MSG_OPERATION_ABORTED"
+        exit 1
+    fi
+
+    echo "Writing image to /dev/$STORAGE ..."
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -p "/tmp/chr.img.zip" | dd of="/dev/$STORAGE" bs=4M conv=fsync status=progress
+    elif command -v gunzip >/dev/null 2>&1; then
+        gunzip -c "/tmp/chr.img.zip" | dd of="/dev/$STORAGE" bs=4M conv=fsync status=progress
+    else
+        echo "$MSG_EXTRACT_ERROR"
+        exit 1
+    fi
+    sync
+    rm -f "/tmp/chr.img.zip"
+
     LOOP=$(losetup -f)
-    if losetup -P "$LOOP" chr.img; then
+    if losetup -P "$LOOP" "/dev/$STORAGE"; then
         sleep 1
+        PART2="${LOOP}p2"
         MNT=/tmp/chr
-        mkdir -p $MNT
-        PARTITION="p2"
-        if mount "${LOOP}${PARTITION}" "$MNT"; then
-            confirm_address
-            RANDOM_ADMIN_PASS=$(head -c 512 /dev/urandom | tr -dc 'A-HJ-KMNP-Za-hj-kmnp-z2-9' | head -c 16)
-            ask_until "$MSG_ADMIN_PASSWORD" "$RANDOM_ADMIN_PASS"
-            RANDOM_ADMIN_PASS=$resp
+        mkdir -p "$MNT"
+        if mount "$PART2" "$MNT"; then
+            mkdir -p "$MNT/rw"
             cat <<EOF > "$MNT/rw/autorun.scr"
 /tool mac-server set allowed-interface-list=none 
 /tool mac-server mac-winbox set allowed-interface-list=none 
@@ -269,35 +277,30 @@ create_autorun() {
 /ip dns set allow-remote-requests=no
 /user set admin password="$RANDOM_ADMIN_PASS"
 /ip dns set servers=$DNS
-/ip address add address=$ADDRESS interface=[/interface ethernet get [find mac-address=$MAC] name]
+:local ethIf [/interface ethernet find mac-address=$MAC]
+:if ([:len \$ethIf] = 0) do={ :set ethIf [/interface ethernet find default-name=ether1] }
+/ip address add address=$ADDRESS interface=\$ethIf
 /ip route add gateway=$GATEWAY
 EOF
             cat "$MNT/rw/autorun.scr"
             echo "$MSG_AUTO_RUN_FILE_CREATED"
-            umount $MNT
+            sync
+            umount "$MNT"
             losetup -d "$LOOP"
         else
             losetup -d "$LOOP"
-            echo "$MSG_ERROR_MOUNT $PARTITION"
+            echo "$MSG_ERROR_MOUNT $PART2"
             echo "$MSG_AUTO_RUN_FILE_NOT_CREATED"
+            exit 1
         fi
     else
         echo "$MSG_ERROR_LOOP"
         echo "$MSG_AUTO_RUN_FILE_NOT_CREATED"
-    fi
-}
-
-write_reboot() {
-    confirm_storage
-    printf "$MSG_WARNING\n" "$STORAGE"
-    ask_yesno "$MSG_CONFIRM_CONTINUE"
-    if [ $? -ne 0 ]; then
-        echo "$MSG_OPERATION_ABORTED"
         exit 1
     fi
-    sync
-    dd if=chr.img of=/dev/$STORAGE bs=4M conv=fsync
+
     echo "$MSG_REBOOTING"
+    sync
     echo 1 > /proc/sys/kernel/sysrq 2>/dev/null || true
     echo b > /proc/sysrq-trigger 2>/dev/null || true
     reboot -f
@@ -307,6 +310,5 @@ select_language
 show_system_info
 select_version
 download_image
-create_autorun
-write_reboot
+write_and_configure
 exit 0
