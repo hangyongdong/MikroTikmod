@@ -12,8 +12,8 @@ except ImportError:
     ELFFile = None
 from npk import NovaPackage,NpkPartID,NpkFileContainer
 
-def replace_chunks(old_chunks,new_chunks,data,name):
-    pattern_parts = [re.escape(chunk) + b'(.{0,6})' for chunk in old_chunks[:-1]]
+def replace_chunks(old_chunks, new_chunks, data, name, gap_size=8):
+    pattern_parts = [re.escape(chunk) + f'(.{{0,{gap_size}}})'.encode() for chunk in old_chunks[:-1]]
     pattern_parts.append(re.escape(old_chunks[-1])) 
     pattern_bytes = b''.join(pattern_parts)
     pattern = re.compile(pattern_bytes, flags=re.DOTALL) 
@@ -24,7 +24,7 @@ def replace_chunks(old_chunks,new_chunks,data,name):
         return replaced
     return re.sub(pattern, replace_match, data)
 
-def replace_key(old,new,data,name=''):
+def replace_key(old, new, data, name=''):
     def generate_arm32_load_r3(chunk_bytes):
         """动态生成装载 32 位常数到 R3 寄存器的 ARM 指令"""
         val = struct.unpack('<I', chunk_bytes)[0]
@@ -49,29 +49,42 @@ def replace_key(old,new,data,name=''):
             struct.pack('<I', instr2),
             struct.pack('<I', instr3)
         ]
+
+    # 1. 4字节顺序分组（间隔放宽至 8 字节）
     old_chunks = [old[i:i+4] for i in range(0, len(old), 4)]
     new_chunks = [new[i:i+4] for i in range(0, len(new), 4)]
-    data =  replace_chunks(old_chunks, new_chunks, data,name)
-    key_map = [28,19,25,16,14,3,24,15,22,8,6,17,11,7,9,23,18,13,10,0,26,21,2,5,20,30,31,4,27,29,1,12,]
+    data = replace_chunks(old_chunks, new_chunks, data, name, 8)
+
+    # 2. 单字节乱序映射（间隔放宽至 8 字节）
+    key_map = [28,19,25,16,14,3,24,15,22,8,6,17,11,7,9,23,18,13,10,0,26,21,2,5,20,30,31,4,27,29,1,12]
     old_chunks = [bytes([old[i]]) for i in key_map]
     new_chunks = [bytes([new[i]]) for i in key_map]
-    data =  replace_chunks(old_chunks, new_chunks, data,name)
+    data = replace_chunks(old_chunks, new_chunks, data, name, 8)
+
+    # 3. 补回参考脚本中的 x86 4字节乱序 + 20字节大跨度间隔规则
+    key_map_swap = [0, 1, 2, 3, 4, 6, 5, 7]
+    _old_chunks = [old[i:i+4] for i in range(0, len(old), 4)]
+    old_chunks = [_old_chunks[i] for i in key_map_swap]
+    _new_chunks = [new[i:i+4] for i in range(0, len(new), 4)]
+    new_chunks = [_new_chunks[i] for i in key_map_swap]
+    data = replace_chunks(old_chunks, new_chunks, data, name, 20)
+
+    # 4. ARM / ARM64 专属指令与位域拆分替换
     arch = os.getenv('ARCH') or 'x86'
     arch = arch.replace('-', '')
-    if arch in ['arm64','arm']:
+    if arch in ['arm64', 'arm']:
         old_chunks = [old[i:i+4] for i in range(0, len(old), 4)]
         new_chunks = [new[i:i+4] for i in range(0, len(new), 4)]
         old_bytes = old_chunks[4] + old_chunks[5] + old_chunks[2] + old_chunks[0] + old_chunks[1] + old_chunks[6] + old_chunks[7]
         new_bytes = new_chunks[4] + new_chunks[5] + new_chunks[2] + new_chunks[0] + new_chunks[1] + new_chunks[6] + new_chunks[7]
         if old_bytes in data:
             print(f'{name} public key patched {old[:16].hex().upper()}...')
-            data = data.replace(old_bytes,new_bytes)
-            old_codes = [bytes.fromhex('793583E2'),bytes.fromhex('FD3A83E2'),bytes.fromhex('193D83E2')]  #0x1e400000+0xfd000+0x640
+            data = data.replace(old_bytes, new_bytes)
+            old_codes = [bytes.fromhex('793583E2'), bytes.fromhex('FD3A83E2'), bytes.fromhex('193D83E2')]
             new_codes = generate_arm32_load_r3(new_chunks[3])
-            #new_codes = [bytes.fromhex('FF34A0E3'),bytes.fromhex('753C83E2'),bytes.fromhex('FC3083E2')]
-            data =  replace_chunks(old_codes, new_codes, data,name)
+            data = replace_chunks(old_codes, new_codes, data, name, 8)
         else:
-            def conver_chunks(data:bytes):
+            def conver_chunks(data: bytes):
                 ret = [
                     (data[2] << 16) | (data[1] << 8) | data[0] | ((data[3] << 24) & 0x03000000),
                     (data[3] >> 2) | (data[4] << 6) | (data[5] << 14) | ((data[6] << 22) & 0x1C00000),
@@ -84,18 +97,17 @@ def replace_key(old,new,data,name=''):
                     (data[25] >> 4) | (data[26] << 4) | (data[27] << 12) | ((data[28] << 20) & 0x3F00000),
                     (data[28] >> 6) | (data[29] << 2) | (data[30] << 10) | (data[31] << 18)
                 ]
-                return [struct.pack('<I', x ) for x in ret]
+                return [struct.pack('<I', x) for x in ret]
             old_chunks = conver_chunks(old)
             new_chunks = conver_chunks(new)
-            old_bytes = b''.join([v for i,v in enumerate(old_chunks) if i != 8])
-            new_bytes = b''.join([v for i,v in enumerate(new_chunks) if i != 8])
+            old_bytes = b''.join([v for i, v in enumerate(old_chunks) if i != 8])
+            new_bytes = b''.join([v for i, v in enumerate(new_chunks) if i != 8])
             if old_bytes in data:
                 print(f'{name} public key patched {old[:16].hex().upper()}...')
-                data = data.replace(old_bytes,new_bytes)
-                old_codes = [bytes.fromhex('713783E2'),bytes.fromhex('223A83E2'),bytes.fromhex('8D3F83E2')]  #0x1C40000+0x22000+0x234
+                data = data.replace(old_bytes, new_bytes)
+                old_codes = [bytes.fromhex('713783E2'), bytes.fromhex('223A83E2'), bytes.fromhex('8D3F83E2')]
                 new_codes = generate_arm32_load_r3(new_chunks[8])
-                #new_codes = [bytes.fromhex('973303E3'),bytes.fromhex('DD3883E3'),bytes.fromhex('033483E3')]  0x03DD3397 = 0x3397|0x00DD0000|0x03000000
-                data =  replace_chunks(old_codes, new_codes, data,name)
+                data = replace_chunks(old_codes, new_codes, data, name, 8)
 
     return data
 
