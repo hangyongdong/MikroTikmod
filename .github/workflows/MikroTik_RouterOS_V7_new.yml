@@ -1,4 +1,4 @@
-name: MikroTik RouterOS V7 test
+name: MikroTik RouterOS V7
 
 on:
   schedule:
