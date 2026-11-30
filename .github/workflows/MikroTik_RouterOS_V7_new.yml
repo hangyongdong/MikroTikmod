@@ -668,25 +668,30 @@ jobs:
               p = subprocess.run(['sort', '-V', '-r'], input='\n'.join(norm_map.keys()), text=True, capture_output=True)
               return [norm_map[n] for n in p.stdout.strip().split('\n') if n in norm_map]
 
+          def keep_top_majors(v_list, count=2):
+              """保留最新的 count 个大版本分支（例如 7.24.x 和 7.23.x）及其下的所有小版本"""
+              if not v_list:
+                  return []
+              majors = set()
+              for v in v_list:
+                  m = re.match(r'^(\d+\.\d+)', v)
+                  if m:
+                      majors.add(m.group(1))
+              sorted_majors = sort_versions(list(majors))
+              allowed_majors = sorted_majors[:count]
+              return [
+                  v for v in v_list
+                  if re.match(r'^(\d+\.\d+)', v) and re.match(r'^(\d+\.\d+)', v).group(1) in allowed_majors
+              ]
+
           for k in db.keys():
               db[k] = sort_versions(db[k])
 
           db["development"] = db["development"][:1]
           db["testing"] = db["testing"][:1]
-          db["long-term"] = db["long-term"][:2]
-
-          if db["stable"]:
-              majors = set()
-              for v in db["stable"]:
-                  m = re.match(r'^(\d+\.\d+)', v)
-                  if m:
-                      majors.add(m.group(1))
-              sorted_majors = sort_versions(list(majors))
-              allowed_majors = sorted_majors[:2]
-              db["stable"] = [
-                  v for v in db["stable"]
-                  if re.match(r'^(\d+\.\d+)', v) and re.match(r'^(\d+\.\d+)', v).group(1) in allowed_majors
-              ]
+          # stable 和 long-term 均保留最新的 2 个大版本分支
+          db["stable"] = keep_top_majors(db["stable"], 2)
+          db["long-term"] = keep_top_majors(db["long-term"], 2)
 
           with open('./versions.json', 'w') as f:
               json.dump(db, f, indent=2)
